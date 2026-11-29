@@ -1,7 +1,561 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu Xodó • Faça seu pedido</title><style>*{box-sizing:border-box}body{margin:0;background:#101010;color:#fff;font:16px system-ui}main{max-width:720px;margin:auto;padding:20px}header{text-align:center}img{width:150px}button,select,textarea{font:inherit;border:1px solid #444;border-radius:10px;padding:12px;background:#222;color:white}button{cursor:pointer;font-weight:bold}button.primary,button.active{background:#c91d25;border-color:#c91d25}button:disabled{opacity:.4}select,textarea{width:100%;margin:8px 0}#tabs{display:flex;overflow:auto;gap:8px;margin:16px 0}#tabs button{white-space:nowrap}.item{background:#202020;padding:15px;border-radius:12px;margin:8px 0;display:flex;justify-content:space-between;align-items:center;gap:10px}.qty{display:flex;align-items:center;gap:8px}.qty button{padding:8px 13px}small{color:#ccc}footer{text-align:center;padding:24px}a{color:#bbb}#send,#start{width:100%}#msg{white-space:pre-wrap;color:#ffda70} [hidden]{display:none!important}</style></head><body><main><header><img src="logo.png" alt="Meu Xodó"><h1>Faça seu pedido</h1><p>Escolha sua mesa e aproveite!</p></header><label for="mesa">Em qual mesa você está? *</label><select id="mesa" required><option value="">Carregando mesas...</option></select><button id="start" class="primary" disabled>Ver cardápio</button><section id="menu" hidden><div id="tabs"></div><div id="items"></div><h2 id="total">Total: R$ 0,00</h2><label for="note">Observações</label><textarea id="note" maxlength="300" placeholder="Ex.: sem cebola"></textarea><button id="send" class="primary">Enviar pedido para cozinha</button></section><p id="msg" role="status"></p><footer><a href="funcionarios.html">Área dos funcionários</a></footer></main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script>
-const $=id=>document.getElementById(id), sb=supabase.createClient(HOTDOG_CONFIG.url,HOTDOG_CONFIG.key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}), money=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});let products=[],cart={},category='',opened=false,token=null,busy=false;const msg=s=>$('msg').textContent=s;
-function button(label,fn){let b=document.createElement('button');b.textContent=label;b.onclick=fn;return b}
-async function load(){const {data,error}=await sb.rpc('xodo_menu');if(error||!data){msg('Cardápio indisponível. Verifique a configuração do sistema.');return}products=data.products;opened=data.open;$('mesa').replaceChildren(new Option('Selecione sua mesa',''));for(const t of data.tables)$('mesa').add(new Option('Mesa '+t.name,t.id));$('start').disabled=true;msg(opened?'':'Estabelecimento fechado.');const cats=[...new Set(products.map(p=>p.category||'Outros'))];category=cats[0];$('tabs').replaceChildren(...cats.map(c=>button(c,()=>{category=c;render()})));render()}
-function render(){for(const b of $('tabs').children)b.classList.toggle('active',b.textContent===category);$('items').replaceChildren();let total=0;for(const p of products){let q=cart[p.id]||0;total+=q*Number(p.price);if((p.category||'Outros')!==category)continue;let row=document.createElement('div');row.className='item';let info=document.createElement('div'),name=document.createElement('b'),price=document.createElement('small');name.textContent=p.name;price.textContent=money(Number(p.price))+(p.weightStep?' / 100 g':'');info.append(name,document.createElement('br'),price);let controls=document.createElement('div');controls.className='qty';let count=document.createElement('span');count.textContent=p.weightStep?q*100+' g':q;let minus=button('−',()=>{cart[p.id]=Math.max(0,q-1);render()}),plus=button('+',()=>{cart[p.id]=q+1;render()});minus.disabled=!q||busy;plus.disabled=busy||q>=Math.min(100,p.stock??100);controls.append(minus,count,plus);row.append(info,controls);$('items').append(row)}$('total').textContent='Total: '+money(total);$('send').disabled=busy||!opened||!$('mesa').value||!Object.values(cart).some(q=>q>0)}
-$('mesa').onchange=()=>{$('start').disabled=!opened||!$('mesa').value;render()};$('start').onclick=()=>{$('menu').hidden=false;render()};$('send').onclick=async()=>{if(busy||!$('mesa').value)return;const itens=Object.entries(cart).filter(([id,q])=>q>0).map(([id,qty])=>({id:Number(id),qty}));if(!itens.length)return;if(products.some(p=>p.weightStep&&cart[p.id]===1)){msg('Picanha: mínimo de 200 g.');return}if(!confirm('Confirmar pedido para '+$('mesa').selectedOptions[0].text+'?'))return;busy=true;token ||= crypto.randomUUID();$('mesa').disabled=true;$('note').disabled=true;render();try{const {data,error}=await sb.rpc('xodo_order',{mesa:Number($('mesa').value),itens,nota:$('note').value,token});if(error){msg('Não foi possível confirmar: '+error.message);return}cart={};token=null;$('note').value='';msg('Pedido #'+data+' enviado à cozinha!');}catch(e){msg('Falha de conexão. Tente novamente.')}finally{busy=false;$('mesa').disabled=false;$('note').disabled=false;render()}};load();
-</script></body></html>
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meu Xodó • Faça seu pedido</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    background: #101010;
+    color: #fff;
+    font: 16px system-ui, sans-serif;
+}
+
+main {
+    width: 100%;
+    max-width: 720px;
+    margin: auto;
+    padding: 20px;
+}
+
+header {
+    text-align: center;
+    margin-bottom: 25px;
+}
+
+header img {
+    width: 150px;
+    max-width: 100%;
+}
+
+h1 {
+    font-size: 30px;
+}
+
+button, select, textarea {
+    font: inherit;
+    border: 1px solid #444;
+    border-radius: 10px;
+    padding: 12px;
+    background: #222;
+    color: white;
+}
+
+button {
+    cursor: pointer;
+    font-weight: bold;
+}
+
+button.primary, button.active {
+    background: #c91d25;
+    border-color: #c91d25;
+}
+
+button:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+
+select, textarea {
+    width: 100%;
+    margin: 8px 0;
+}
+
+#tabs {
+    display: flex;
+    overflow-x: auto;
+    gap: 8px;
+    margin: 16px 0;
+}
+
+#tabs button {
+    white-space: nowrap;
+}
+
+.item {
+    background: #202020;
+    padding: 15px;
+    border-radius: 12px;
+    margin: 8px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.qty {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.qty button {
+    padding: 8px 13px;
+}
+
+small {
+    color: #ccc;
+}
+
+footer {
+    text-align: center;
+    padding: 24px;
+}
+
+a {
+    color: #bbb;
+}
+
+#send, #start {
+    width: 100%;
+}
+
+#msg {
+    white-space: pre-wrap;
+    color: #ffda70;
+    overflow-wrap: anywhere;
+}
+
+[hidden] {
+    display: none !important;
+}
+</style>
+</head>
+
+<body>
+
+<main>
+
+<header>
+    <img src="logo.png" alt="Meu Xodó">
+    <h1>Faça seu pedido</h1>
+    <p>Escolha sua mesa e aproveite!</p>
+</header>
+
+<label for="mesa">
+    Em qual mesa você está? *
+</label>
+
+<select id="mesa" required>
+    <option value="">Carregando mesas...</option>
+</select>
+
+<button id="start" class="primary" disabled>
+    Ver cardápio
+</button>
+
+<section id="menu" hidden>
+
+    <div id="tabs"></div>
+    <div id="items"></div>
+
+    <h2 id="total">Total: R$ 0,00</h2>
+
+    <label for="note">Observações</label>
+
+    <textarea
+        id="note"
+        maxlength="300"
+        placeholder="Ex.: sem cebola">
+    </textarea>
+
+    <button id="send" class="primary">
+        Enviar pedido para cozinha
+    </button>
+
+</section>
+
+<p id="msg" role="status"></p>
+
+<footer>
+    <a href="funcionarios.html">
+        Área dos funcionários
+    </a>
+</footer>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<script>
+
+// SUPABASE EXCLUSIVO DO MEU XODÓ
+
+const SUPABASE_URL =
+    'https://emykazipzxcfkwflxuwl.supabase.co';
+
+const SUPABASE_KEY =
+    'sb_publishable_n9gQ9PUxtatRbL3BcsSlrQ_jIK6KKwg';
+
+const sb = supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY,
+    {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false
+        }
+    }
+);
+
+console.log('Supabase Meu Xodó:', SUPABASE_URL);
+
+const $ = id => document.getElementById(id);
+
+const money = n => Number(n).toLocaleString(
+    'pt-BR',
+    {
+        style: 'currency',
+        currency: 'BRL'
+    }
+);
+
+let products = [];
+let cart = {};
+let category = '';
+let opened = false;
+let token = null;
+let busy = false;
+
+const msg = text => {
+    $('msg').textContent = text;
+};
+
+function button(label, fn) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = fn;
+    return b;
+}
+
+// CARREGAR CARDÁPIO E MESAS
+
+async function load() {
+
+    msg('Carregando cardápio...');
+
+    try {
+
+        const { data, error } =
+            await sb.rpc('xodo_menu');
+
+        if (error) {
+            throw error;
+        }
+
+        if (!data) {
+            throw new Error(
+                'O banco não retornou os dados do cardápio.'
+            );
+        }
+
+        products = Array.isArray(data.products)
+            ? data.products
+            : [];
+
+        opened = Boolean(data.open);
+
+        const tables = Array.isArray(data.tables)
+            ? data.tables
+            : [];
+
+        $('mesa').replaceChildren(
+            new Option('Selecione sua mesa', '')
+        );
+
+        for (const t of tables) {
+            $('mesa').add(
+                new Option('Mesa ' + t.name, t.id)
+            );
+        }
+
+        $('start').disabled = true;
+
+        const cats = [
+            ...new Set(
+                products.map(
+                    p => p.category || 'Outros'
+                )
+            )
+        ];
+
+        category = cats[0] || '';
+
+        $('tabs').replaceChildren(
+            ...cats.map(c =>
+                button(c, () => {
+                    category = c;
+                    render();
+                })
+            )
+        );
+
+        if (!tables.length) {
+            msg('Nenhuma mesa cadastrada.');
+        } else if (!products.length) {
+            msg('Nenhum produto cadastrado.');
+        } else if (!opened) {
+            msg('Estabelecimento fechado.');
+        } else {
+            msg('');
+        }
+
+        render();
+
+        console.log('Cardápio carregado:', data);
+
+    } catch (error) {
+
+        console.error('Erro Supabase:', error);
+
+        $('mesa').replaceChildren(
+            new Option('Mesas indisponíveis', '')
+        );
+
+        $('start').disabled = true;
+
+        msg(
+            'Cardápio indisponível.\n' +
+            'Erro: ' + (error.message || String(error))
+        );
+    }
+}
+
+// EXIBIR PRODUTOS
+
+function render() {
+
+    for (const b of $('tabs').children) {
+        b.classList.toggle(
+            'active',
+            b.textContent === category
+        );
+    }
+
+    $('items').replaceChildren();
+
+    let total = 0;
+
+    for (const p of products) {
+
+        const q = cart[p.id] || 0;
+
+        total += q * Number(p.price);
+
+        if ((p.category || 'Outros') !== category) {
+            continue;
+        }
+
+        const row = document.createElement('div');
+        row.className = 'item';
+
+        const info = document.createElement('div');
+
+        const name = document.createElement('b');
+        name.textContent = p.name;
+
+        const price = document.createElement('small');
+
+        price.textContent =
+            money(p.price) +
+            (p.weightStep ? ' / 100 g' : '');
+
+        info.append(
+            name,
+            document.createElement('br'),
+            price
+        );
+
+        const controls =
+            document.createElement('div');
+
+        controls.className = 'qty';
+
+        const count =
+            document.createElement('span');
+
+        count.textContent = p.weightStep
+            ? q * 100 + ' g'
+            : q;
+
+        const minus = button('−', () => {
+
+            cart[p.id] = Math.max(0, q - 1);
+
+            token = null;
+
+            render();
+        });
+
+        const plus = button('+', () => {
+
+            cart[p.id] = q + 1;
+
+            token = null;
+
+            render();
+        });
+
+        minus.disabled = !q || busy;
+
+        plus.disabled =
+            busy ||
+            q >= Math.min(100, p.stock ?? 100);
+
+        controls.append(minus, count, plus);
+
+        row.append(info, controls);
+
+        $('items').append(row);
+    }
+
+    $('total').textContent =
+        'Total: ' + money(total);
+
+    $('send').disabled =
+        busy ||
+        !opened ||
+        !$('mesa').value ||
+        !Object.values(cart).some(q => q > 0);
+}
+
+// SELEÇÃO OBRIGATÓRIA DA MESA
+
+$('mesa').onchange = () => {
+
+    token = null;
+
+    $('start').disabled =
+        !opened || !$('mesa').value;
+
+    if (!$('mesa').value) {
+        $('menu').hidden = true;
+    }
+
+    render();
+};
+
+$('note').oninput = () => {
+    token = null;
+};
+
+$('start').onclick = () => {
+
+    if (!$('mesa').value || !opened) {
+        msg('Selecione sua mesa.');
+        return;
+    }
+
+    $('menu').hidden = false;
+
+    render();
+};
+
+// ENVIAR PEDIDO PARA COZINHA
+
+$('send').onclick = async () => {
+
+    if (busy || !opened || !$('mesa').value) {
+        return;
+    }
+
+    const itens = Object.entries(cart)
+        .filter(([id, q]) => q > 0)
+        .map(([id, qty]) => ({
+            id: Number(id),
+            qty
+        }));
+
+    if (!itens.length) {
+        msg('Adicione produtos ao pedido.');
+        return;
+    }
+
+    if (
+        products.some(
+            p => p.weightStep && cart[p.id] === 1
+        )
+    ) {
+        msg('Pedido mínimo de carne: 200 g.');
+        return;
+    }
+
+    const mesa =
+        $('mesa').selectedOptions[0].text;
+
+    if (!confirm('Confirmar pedido para ' + mesa + '?')) {
+        return;
+    }
+
+    busy = true;
+
+    token ||= crypto.randomUUID();
+
+    $('mesa').disabled = true;
+    $('note').disabled = true;
+
+    render();
+
+    try {
+
+        const { data, error } =
+            await sb.rpc('xodo_order', {
+
+                mesa: Number($('mesa').value),
+
+                itens: itens,
+
+                nota: $('note').value.trim(),
+
+                token: token
+            });
+
+        if (error) {
+            throw error;
+        }
+
+        cart = {};
+        token = null;
+
+        $('note').value = '';
+
+        msg(
+            'Pedido #' + data +
+            ' enviado à cozinha com sucesso!'
+        );
+
+    } catch (error) {
+
+        console.error('Erro no pedido:', error);
+
+        msg(
+            'Não foi possível confirmar o pedido.\n' +
+            (error.message || String(error))
+        );
+
+    } finally {
+
+        busy = false;
+
+        $('mesa').disabled = false;
+        $('note').disabled = false;
+
+        render();
+    }
+};
+
+load();
+
+</script>
+
+</body>
+</html>
